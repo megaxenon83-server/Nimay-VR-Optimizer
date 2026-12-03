@@ -18,5 +18,5 @@ Pakken inneholder:
   gui        - Windows-grensesnitt (pywebview/WebView2)
 """
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 __all__ = ["__version__"]

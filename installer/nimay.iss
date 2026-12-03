@@ -2,7 +2,7 @@
 ; Per-bruker installasjon (ingen admin), med GUI, CLI, MCP og dokumentasjon.
 
 #define MyAppName "Nimay VR Optimizer"
-#define MyAppVersion "1.1.0"
+#define MyAppVersion "1.1.1"
 #define MyAppPublisher "Nimay"
 #define MyAppExeName "NimayVROptimizer.exe"
 
@@ -23,6 +23,8 @@ WizardStyle=modern
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayName={#MyAppName}
 DisableDirPage=no
+SetupIconFile=..\assets\nimay.ico
+UninstallDisplayIcon={app}\{#MyAppExeName}
 
 [Languages]
 Name: "norwegian"; MessagesFile: "compiler:Languages\Norwegian.isl"

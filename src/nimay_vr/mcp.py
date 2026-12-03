@@ -1,10 +1,9 @@
-"""MCP-server (Model Context Protocol) over stdio for Nimay VR Optimizer.
+"""Model Context Protocol (MCP) server over stdio.
 
-Gjor det mulig for en MCP-klient (f.eks. DeepSeek Harness) aa styre appen
-direkte med verktoykall, uten aa skrive HTTP-kode selv.
+Exposes the service as MCP tools so an AI agent can read status, change settings,
+run benchmarks and check VR readiness without shelling out to the CLI.
 
-Kjor:  python -m nimay_vr.mcp
-Protokoll: JSON-RPC 2.0, ett objekt per linje paa stdin/stdout.
+Protocol: JSON-RPC 2.0, one JSON object per line, MCP revision 2024-11-05.
 """
 from __future__ import annotations
 
@@ -15,43 +14,74 @@ from . import __version__
 from .api import open_client
 
 TOOLS = [
-    {"name": "vr_status", "description": "Kort status: VR-sesjon, OFXR, multiplikator, konflikter.",
+    {"name": "vr_status", "description": "Short status: VR session, OFXR, multiplier, conflicts.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "vr_telemetry", "description": "Siste maaling: native FPS, levert VR-FPS, GPU, VRAM, latenstid.",
+    {"name": "vr_telemetry", "description": "Latest sample: native FPS, delivered VR FPS, GPU, VRAM, latency.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "vr_settings_list", "description": "Alle stottede innstillinger med naavaerende verdi og omfang.",
+    {"name": "vr_settings_list", "description": "All supported settings with current value and scope.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "vr_setting_set", "description": "Endre en innstilling og verifiser at den faktisk ble satt.",
+    {"name": "vr_setting_set", "description": "Change one setting and verify that it was actually applied.",
      "inputSchema": {"type": "object", "properties": {
          "setting_id": {"type": "string"}, "value": {"type": "string"},
          "reason": {"type": "string"}}, "required": ["setting_id", "value"]}},
-    {"name": "vr_conflicts", "description": "Konfliktdeteksjon mellom komponenter.",
+    {"name": "vr_conflicts", "description": "Detect components that cannot be active at the same time.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "vr_benchmark_start", "description": "Start en maaling. Krever VR-sesjon for gyldig resultat.",
+
+    # VR readiness: run this before measuring. Each check exists because it has
+    # broken a measurement in practice (see docs/FASE1-RAPPORT.md).
+    {"name": "vr_preflight", "description":
+        "VR readiness check: VRAM hogs, OFXR layer registration, headset connection, VRAM headroom, "
+        "telemetry freshness and session hygiene. Returns blockers, warnings and a ready flag.",
+     "inputSchema": {"type": "object", "properties": {
+         "require_session": {"type": "boolean",
+                             "description": "Also require an active VR session (use before measuring)"}}}},
+    {"name": "vr_preflight_kill", "description":
+        "Stop known VRAM hogs (LLM server, Android emulator) and return the new readiness state.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "vr_preflight_autostart", "description":
+        "List autostart entries (scheduled tasks and Run keys) that relaunch known VRAM hogs.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "vr_preflight_disable_autostart", "description":
+        "Disable one autostart entry reversibly and remember its previous state.",
+     "inputSchema": {"type": "object", "properties": {
+         "name": {"type": "string"}, "kind": {"type": "string", "enum": ["task", "run"]}},
+         "required": ["name", "kind"]}},
+    {"name": "vr_preflight_restore_autostart", "description":
+        "Restore a previously disabled autostart entry.",
+     "inputSchema": {"type": "object", "properties": {
+         "name": {"type": "string"}, "kind": {"type": "string", "enum": ["task", "run"]}},
+         "required": ["name", "kind"]}},
+    {"name": "vr_preflight_start_ofxr", "description":
+        "Start the OFXR Bridge tray so its OpenXR API layer gets registered.",
+     "inputSchema": {"type": "object", "properties": {}}},
+
+    {"name": "vr_benchmark_start", "description":
+        "Start a measurement. A valid result requires an active VR session.",
      "inputSchema": {"type": "object", "properties": {
          "name": {"type": "string"}, "scenario": {"type": "string"},
          "aircraft": {"type": "string"}, "airport": {"type": "string"},
-         "weather": {"type": "string"}}, "required": ["name"]}},
-    {"name": "vr_benchmark_stop", "description": "Stopp maaling og fa statistikk og verdikt.",
+         "weather": {"type": "string"}, "force": {"type": "boolean"}}, "required": ["name"]}},
+    {"name": "vr_benchmark_stop", "description": "Stop the measurement and get statistics plus a verdict.",
      "inputSchema": {"type": "object", "properties": {"notes": {"type": "string"}}}},
-    {"name": "vr_benchmark_compare", "description": "Sammenlign to benchmarks side ved side.",
+    {"name": "vr_benchmark_compare", "description": "Compare two benchmarks side by side.",
      "inputSchema": {"type": "object", "properties": {
          "a": {"type": "integer"}, "b": {"type": "integer"}}, "required": ["a", "b"]}},
-    {"name": "vr_recommend", "description": "Regelbaserte anbefalinger fra faktiske maalinger.",
+    {"name": "vr_recommend", "description": "Rule-based recommendations derived from real measurements.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "vr_optimize_start", "description": "Start automatisk optimalisering (nektes uten VR).",
+    {"name": "vr_optimize_start", "description":
+        "Start automatic optimisation (refuses to run without VR data).",
      "inputSchema": {"type": "object", "properties": {
          "max_steps": {"type": "integer"}, "measure_seconds": {"type": "integer"},
          "min_improvement_pct": {"type": "number"}}}},
-    {"name": "vr_optimize_stop", "description": "Stopp optimalisering etter innevaerende steg.",
+    {"name": "vr_optimize_stop", "description": "Stop optimisation after the current step.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "vr_optimize_status", "description": "Fremdrift og logg for optimaliseringen.",
+    {"name": "vr_optimize_status", "description": "Progress and log for the optimisation run.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "vr_rollback", "description": "Reverser siste innstillingsendring.",
+    {"name": "vr_rollback", "description": "Revert the last settings change.",
      "inputSchema": {"type": "object", "properties": {"change_id": {"type": "integer"}}}},
-    {"name": "vr_report", "description": "Generer markdown-rapport fra database og maalinger.",
+    {"name": "vr_report", "description": "Generate a markdown report from the database and measurements.",
      "inputSchema": {"type": "object", "properties": {}}},
-    {"name": "vr_profiles", "description": "List, bruk eller lagre profiler.",
+    {"name": "vr_profiles", "description": "List, apply or save profiles.",
      "inputSchema": {"type": "object", "properties": {
          "action": {"type": "string", "enum": ["list", "apply", "save"]},
          "name": {"type": "string"}}}},
@@ -66,6 +96,13 @@ MAP = {
     "vr_optimize_stop": ("optimize_stop", {}),
     "vr_optimize_status": ("optimize_status", {}),
     "vr_report": ("report", {"save": True}),
+    # Preflight tools map straight onto AppService methods of the same name.
+    "vr_preflight": ("preflight", {}),
+    "vr_preflight_kill": ("preflight_kill", {}),
+    "vr_preflight_autostart": ("preflight_autostart", {}),
+    "vr_preflight_disable_autostart": ("preflight_disable_autostart", {}),
+    "vr_preflight_restore_autostart": ("preflight_restore_autostart", {}),
+    "vr_preflight_start_ofxr": ("preflight_start_ofxr", {}),
 }
 
 
@@ -110,15 +147,15 @@ def _run_tool(client, name: str, args: dict) -> str:
             return json.dumps(client.dispatch("profile_apply", {"name": args.get("name")}),
                               ensure_ascii=False, default=str)
         if action == "save":
-            return json.dumps(client.dispatch("profile_save", {"name": args.get("name", "AI-profil")}),
+            return json.dumps(client.dispatch("profile_save", {"name": args.get("name", "AI profile")}),
                               ensure_ascii=False, default=str)
         return json.dumps(client.dispatch("profiles_list", {}), ensure_ascii=False, default=str)
-    raise ValueError(f"Ukjent verktoy: {name}")
+    raise ValueError(f"Unknown tool: {name}")
 
 
 def main() -> int:
     client, remote = open_client()
-    print(f"nimay-mcp: {'tjeneste' if remote else 'lokal'} klar", file=sys.stderr)
+    print(f"nimay-mcp: {'service' if remote else 'local'} ready", file=sys.stderr)
     for line in sys.stdin:
         line = line.strip()
         if not line:
@@ -148,12 +185,12 @@ def main() -> int:
                 text = _run_tool(client, name, args)
                 _result(mid, {"content": [{"type": "text", "text": text}]})
             except Exception as exc:
-                _result(mid, {"content": [{"type": "text", "text": f"Feil: {exc}"}],
+                _result(mid, {"content": [{"type": "text", "text": f"Error: {exc}"}],
                               "isError": True})
         elif method == "ping":
             _result(mid, {})
         elif mid is not None:
-            _error(mid, -32601, f"Ukjent metode: {method}")
+            _error(mid, -32601, f"Unknown method: {method}")
     return 0
 
 

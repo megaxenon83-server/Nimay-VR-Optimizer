@@ -2,169 +2,124 @@
 
 <img src="assets/nimay.png" width="128" alt="Nimay VR Optimizer">
 
-Kontrollsenter for **Microsoft Flight Simulator 2024 i VR** på Windows.
-Logger ytelse, administrerer innstillinger, analyserer flaskehalser, kjører
-repeterbare benchmarks og gir en AI-assistent full, dokumentert styring gjennom
-API, CLI og MCP.
+A control center for **Microsoft Flight Simulator 2024 in VR** on Windows.
+It logs performance, manages settings, analyses bottlenecks, runs repeatable
+benchmarks, and gives an AI assistant documented control through API, CLI and MCP.
 
-Åpen kildekode under MIT-lisens – kopier, endre og bruk som du vil.
+Open source under the MIT licence - copy it, change it, use it however you like.
 
-Bygget for dette oppsettet: RTX 4080 · i5-13600K · 48 GB DDR5 · Meta Quest 3 ·
+Built and tested on: RTX 4080 · i5-13600K · 48 GB DDR5 · Meta Quest 3 ·
 Virtual Desktop + VDXR · OFXR Bridge (3x frame generation) · DLSS 4.
 
 ---
 
-## Kort om prinsippene
+## The idea
 
-- **Ingen oppdiktede tall.** Alt som vises er lest fra NVML, OFXR `status.json`,
-  MSFS-konfigurasjon eller databasen. Mangler en kilde, vises `–`.
-- **Ekte levert VR-FPS**, ikke skrivebords-FPS. `status.json` skiller mellom
-  spillets egne bilder (`app_fps`) og det headsettet faktisk får (`output_fps`).
-- **Verifiserte endringer.** Hver innstilling leses tilbake etter skriving.
-  Ingenting rapporteres som endret uten at verdien faktisk står der.
-- **Nekter å gjette.** Automatisk optimalisering krever en aktiv VR-sesjon.
-- **Alt kan reverseres.** Sikkerhetskopi før endring, og `rollback` skriver
-  gammel verdi tilbake og verifiserer.
+VR performance work is mostly guesswork unless you remove it. This project started as
+"make MSFS 2024 smooth in VR" and ended as a tool that refuses to report a number it
+cannot back up.
 
----
+Three principles came out of that:
+
+1. **Measure what the headset actually receives.** Not the game's own FPS counter, but
+   the frames the runtime delivered (`output_fps`), side by side with the real frames
+   the GPU rendered (`app_fps`).
+2. **Refuse dirty sessions.** A measurement taken after two VR entries in one process
+   is not a measurement. The benchmark says no, and explains why.
+3. **Write down the negative results.** What did not work is as valuable as what did.
 
 ## Start
 
 ```powershell
-# Kildekode (utvikling)
-$env:PYTHONPATH = 'C:\Prosjekter\msfsoptimizer\src'
-python -m nimay_vr ui          # grensesnitt
-python -m nimay_vr status      # CLI
-python -m nimay_vr serve       # HTTP-API for DeepSeek
-python -m nimay_vr.mcp         # MCP-server
+# from the extracted installer, or from source:
+$env:PYTHONPATH = "src"
+py -3.12 -m nimay_vr ui          # the window
+py -3.12 -m nimay_vr preflight   # is this machine ready to measure?
 ```
 
-```powershell
-# Installert utgave
-NimayVROptimizer.exe           # GUI (starter API paa 127.0.0.1:7767)
-vr-optimizer status            # CLI
-```
+## What the app does
 
-Se [docs/API-OG-CLI.md](docs/API-OG-CLI.md) for full API-, CLI- og MCP-referanse.
-
----
-
-## Hva appen gjør
-
-| Område | Innhold |
+| Area | Contents |
 |---|---|
-| VR-klar | Forhåndssjekk før VR: VRAM-konkurrenter, OFXR-lag, headsett, økt-hygiene, autostart |
-| Oversikt | Sanntidsstatus, systemversjoner, konflikter, anbefalinger, siste benchmarks |
-| Sanntid | Native FPS, levert VR-FPS, multiplikator, latenstid, grafer, logging |
-| MSFS 2024 | 32 innstillinger med verifisert les/skriv |
-| Virtual Desktop | Status og målkonfigurasjon (endres i headsett) |
-| DLSS | Versjon, bytte av DLL med sikkerhetskopi |
-| OFXR Bridge | 10 innstillinger + live `status.json` |
-| Glass Cockpit | Status, ini-innstillinger, logg fra fiksen |
-| OptiShade | Installasjonsstatus og veiledning |
-| Benchmark | Start/stopp, resultater, side-ved-side-sammenligning |
-| Profiler | 8 innebygde + egne, bruk og sammenlign |
-| AI-optimalisering | Mål → flaskehals → endring → ny måling → behold/reverser |
-| Historikk | Alle endringer og flyturer |
-| Sikkerhetskopier | Lag, list, rollback |
+| VR Ready | Pre-flight check: VRAM hogs, OFXR layer, headset, session hygiene, autostart |
+| Overview | Live status, system versions, conflicts, recommendations, recent benchmarks |
+| Live | Native FPS, delivered VR FPS, multiplier, latency, charts, logging |
+| MSFS 2024 | 55 settings with verified read/write |
+| Virtual Desktop | Status and target configuration (changed in the headset) |
+| DLSS | Version, DLL swap with backup |
+| OFXR Bridge | Settings plus live `status.json` |
+| Glass Cockpit | Status, ini settings, log from the fix |
+| OptiShade | Installation state and guidance (see limitations) |
+| Benchmark | Start/stop, results, side-by-side comparison |
+| Profiles | Built-in and your own, apply and compare |
+| AI optimization | Measure → bottleneck → change → measure again → keep or revert |
+| History | Every change and every flight |
+| Backups | Create, list, roll back |
 
----
+## What the app does not do
 
-## Prosjektstruktur
+As important as what it does. These were tested, not guessed:
 
-```
-src/nimay_vr/
-  paths.py        filplasseringer
-  nvml.py         GPU-telemetri via NVML (ctypes)
-  msfs.py         UserCfg.opt-parser, DLSS-versjoner, DLL-bytte
-  ofxr.py         OFXR-ini og status.json
-  settings.py     innstillingsregister + konfliktdeteksjon
-  store.py        SQLite
-  telemetry.py    1 Hz sampler
-  benchmark.py    målinger og statistikk
-  optimize.py     anbefalinger + optimaliseringssløyfe
-  api.py          tjenestelag, HTTP-API, WebView-bro
-  cli.py          kommandolinje
-  gui.py          pywebview-vindu
-  mcp.py          MCP-server (stdio)
-  web/            HTML/CSS/JS-grensesnitt
-tools/phase1/     Fase 1-skript (sikkerhetskopi, OFXR, MSFS-profil)
-tools/            verifisering og hjelpeverktøy
-docs/             rapporter og dokumentasjon
-data/             inventar, endringslogg, profiler, sikkerhetskopier
-vendor/           nedlastede verktøy og DLSS-katalog
-packaging/        PyInstaller- og Inno Setup-oppsett
-```
+- **OptiShade/ReShade effects do not reach the VR frames.** ReShade 6.8 loads as an
+  OpenXR layer and connects to VDXR, but the only surface it processes is the desktop
+  window (`vr=0`, `Stereo FALSE`). Effects work on the monitor, not in the headset.
+- **VR graphics settings (`{GraphicsVR}`) only persist as `Preset Custom`.** Save them
+  under a named preset (for example `VRMedium`) and the simulator re-applies that preset
+  on startup, overwriting everything.
+- **`TargetFrameRateVR` does not control frame rate.** With OFXR 3x on a 90 Hz panel,
+  runtime pacing feeds the app `90 / 3 = 30` frames per second. Raising the target adds
+  no frames.
+- **No frame-time percentiles.** `1 % low` and P95/P99 are computed from 1-second
+  samples, not per frame (that needs ETW/PresentMon).
+- **Requires Windows + MSFS 2024 + Virtual Desktop + OFXR.** This is not a general VR
+  optimizer.
 
----
-
-## Krav
-
-- Windows 10/11, Python 3.12
-- `pip install pywebview psutil`
-- WebView2 Runtime (følger med Windows 11)
-- For VR-målinger: Virtual Desktop + VDXR, OFXR Bridge med `status.json`-eksport
-
----
-
-## Fase-status
-
-**Fase 1** er ferdig, målt og verifisert: fem gyldige VR-kjøringer, vinneroppsett
-90 Hz / Ultra / HEVC 10-bit med 29,85 native og 90,04 leverte bilder/s, bekreftet av
-bruker i headsettet (klart bilde, ingen ghosting, ingen hakking). Se
-[docs/FASE1-RAPPORT.md](docs/FASE1-RAPPORT.md) og
-[docs/VINNEROPPSETT.md](docs/VINNEROPPSETT.md).
-
-**Fase 2** er dette programmet. Versjon 1.1.0 legger til **VR-klar**: en
-forhåndssjekk som fanger opp det som beviselig har ødelagt målinger
-(VRAM-konkurrenter, manglende OFXR-lag, headsett som ikke er tilkoblet, forurenset
-økt), med reversibel håndtering av autostart.
-
-Se også [docs/ROLLBACK.md](docs/ROLLBACK.md) for full tilbakerulling av Fase 1.
-
----
-
-## Hva appen ikke gjør
-
-Like viktig som det den gjør. Disse er dokumentert fordi de ble testet, ikke gjettet:
-
-- **OptiShade/ReShade-effekter når ikke VR-bildene.** ReShade 6.8 laster som
-  OpenXR-lag og kobler seg til VDXR, men den eneste overflaten den behandler er
-  skrivebordsvinduet (`vr=0`, `Stereo FALSE`). Effektene virker på skjermen, ikke i
-  headsettet. Se `docs/FASE1-RAPPORT.md`.
-- **VR-grafikkinnstillinger (`{GraphicsVR}`) overlever bare som `Preset Custom`.**
-  Lagrer du profilen som en navngitt preset (f.eks. `VRMedium`), re-appliserer
-  simulatoren den ved oppstart og overskriver alt.
-- **`TargetFrameRateVR` styrer ikke bildefrekvensen.** Med OFXR 3x på 90 Hz mater
-  runtime-pacing appen med `90 / 3 = 30` bilder/s. Å heve målet gir ingen flere bilder.
-- **Ingen frame-time-percentiler.** `1 % low` og P95/P99 er beregnet fra
-  1-sekunds samples, ikke per bilde (krever ETW/PresentMon).
-- **Krever Windows + MSFS 2024 + Virtual Desktop + OFXR.** Appen er ikke en
-  generell VR-optimaliserer.
-
-## Bygge fra kildekode
+## Build from source
 
 ```powershell
 py -3.12 -m pip install pywebview psutil pyinstaller
 py -3.12 -m PyInstaller --noconfirm --clean NimayVROptimizer.spec
-iscc installer\nimay.iss          # valgfritt: lager installasjonsfil
+iscc installer\nimay.iss          # optional: build the installer
 ```
 
-Kjør uten å bygge:
+Run without building:
 
 ```powershell
 $env:PYTHONPATH = "src"
-py -3.12 -m nimay_vr ui            # grensesnitt
-py -3.12 -m nimay_vr preflight     # sjekk at maskinen er klar for VR
-py -3.12 tools\test_preflight.py   # tester
+py -3.12 -m nimay_vr ui
+py -3.12 -m nimay_vr preflight
+py -3.12 tools\test_preflight.py
+py -3.12 tools\test_hygiene.py
 ```
 
-## Lisens
+## Layout
 
-MIT – se [LICENSE](LICENSE). Du kan kopiere, endre, publisere og bruke dette
-kommersielt, så lenge lisensavtalen følger med. Ingen garanti.
+```
+src/nimay_vr/       the application (settings, telemetry, benchmark, API, CLI, MCP)
+src/nimay_vr/web/   the user interface (plain HTML/CSS/JS)
+tools/              helper scripts and tests
+docs/               reports, references and rollback
+installer/          Inno Setup script
+packaging/          PyInstaller launcher
+```
 
-Prosjektet distribuerer **ikke** tredjeparts-DLL-er. Glass Cockpit DLSS Fix,
-OFXR Bridge, OptiShade og Virtual Desktop installeres av brukeren selv, og har
-sine egne lisenser.
+## Documentation
 
+- [Phase 1 report](docs/FASE1-RAPPORT.md) - measurements, A/B tests, troubleshooting
+- [Winning setup](docs/VINNEROPPSETT.md) - what produces the clear image, and why
+- [API / CLI / MCP](docs/API-OG-CLI.md) - full reference
+- [Session hygiene](docs/VR-OKT-HYGIENE.md) - why one VR entry per session
+- [Rollback](docs/ROLLBACK.md) - step by step
+- [Release notes 1.1.0](docs/RELEASE-1.1.0.md)
+
+Some of these reports are still in Norwegian. The measurements and commands are exact;
+translation is tracked as an open issue.
+
+## Licence
+
+MIT - see [LICENSE](LICENSE). You may copy, modify, publish and use this commercially,
+as long as the licence text travels with it. No warranty.
+
+This project does **not** redistribute third-party DLLs. Glass Cockpit DLSS Fix,
+OFXR Bridge, OptiShade and Virtual Desktop are installed by the user, and carry their
+own licences.
