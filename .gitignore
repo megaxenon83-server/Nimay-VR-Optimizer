@@ -1,0 +1,40 @@
+# Bygg og artefakter
+build/
+dist/
+dist-installer/
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Lokale data: database, logger, sikkerhetskopier og endringslogg
+data/
+logs/
+*.log
+
+# Skjermbilder og opptak (store filer, inneholder personlig UI)
+shots/
+docs/*.png
+!docs/gui-oversikt.png
+!docs/gui-vrklar.png
+docs/vedlegg/
+
+# Nedlastinger og tredjeparts binærfiler
+vendor/
+
+# Editor og OS
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+
+# Testutdata
+.pytest_cache/
+htmlcov/
+.coverage
+
+# Ikon-forhandsvisninger (genereres av tools/make_icon.py)
+assets/preview-*.png
+
+# DSH-spesifikk plugin (horer til et annet verktoy)
+dsh-plugins/
